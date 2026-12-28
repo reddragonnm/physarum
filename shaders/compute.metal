@@ -6,7 +6,7 @@ float toRadians(float degrees) {
 }
 
 constant float moveSpeed          = 50.0f;
-constant float turnSpeed          = 10.0f;
+constant float turnSpeed          = 15.0f;
 constant float sensorAngleSpacing = toRadians(30.0f); 
 constant float sensorOffsetDst    = 35.0f;        
 constant int   sensorSize         = 1;

@@ -10,7 +10,9 @@ std::mt19937 rng{ std::random_device{}() };
 std::uniform_real_distribution<float> dist01{ 0.0f, 1.0f };
 
 constexpr float PI{ 3.1415926f };
-constexpr unsigned int numAgents{ 100'000 };
+constexpr unsigned int numAgents{ 200'000 };
+
+static bool isStarted{ false };
 
 struct UniformBuffer {
     float time;
@@ -165,54 +167,57 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         uniforms.time = SDL_GetTicksNS() / 1e9f;
         uniforms.deltaTime = deltaTime;
 
-        // ! Compute pass
-        SDL_GPUStorageTextureReadWriteBinding rwTexBinding{
-            .texture = texA,
-            .mip_level = 0,
-            .layer = 0,
-            .cycle = false // for trails persisting
-        };
+        if (isStarted) {
+            // ! Compute pass
+            SDL_GPUStorageTextureReadWriteBinding rwTexBinding{
+                .texture = texA,
+                .mip_level = 0,
+                .layer = 0,
+                .cycle = false // for trails persisting
+            };
 
-        SDL_GPUStorageBufferReadWriteBinding rwBufBinding{
-            .buffer = agentBuffer,
-            .cycle = false // agent positions persist
-        };
+            SDL_GPUStorageBufferReadWriteBinding rwBufBinding{
+                .buffer = agentBuffer,
+                .cycle = false // agent positions persist
+            };
 
-        SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(
-            commandBuffer,
-            &rwTexBinding, 1,   // read-write textures
-            &rwBufBinding, 1    // read-write buffers
-        );
+            SDL_GPUComputePass* computePass = SDL_BeginGPUComputePass(
+                commandBuffer,
+                &rwTexBinding, 1,   // read-write textures
+                &rwBufBinding, 1    // read-write buffers
+            );
 
-        SDL_BindGPUComputePipeline(computePass, computePipeline);
-        SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
+            SDL_BindGPUComputePipeline(computePass, computePipeline);
+            SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
 
-        Uint32 groupsX = (numAgents + 15) / 16;
-        SDL_DispatchGPUCompute(computePass, groupsX, 1, 1);
-        SDL_EndGPUComputePass(computePass);
+            Uint32 groupsX = (numAgents + 15) / 16;
+            SDL_DispatchGPUCompute(computePass, groupsX, 1, 1);
+            SDL_EndGPUComputePass(computePass);
 
-        // ! Evaporate pass
-        SDL_GPUStorageTextureReadWriteBinding trailBinding{
-            .texture = texB,
-            .mip_level = 0,
-            .layer = 0,
-            .cycle = false
-        };
+            // ! Evaporate pass
+            SDL_GPUStorageTextureReadWriteBinding trailBinding{
+                .texture = texB,
+                .mip_level = 0,
+                .layer = 0,
+                .cycle = false
+            };
 
-        SDL_GPUComputePass* processPass = SDL_BeginGPUComputePass(
-            commandBuffer,
-            &trailBinding, 1,
-            nullptr, 0
-        );
+            SDL_GPUComputePass* processPass = SDL_BeginGPUComputePass(
+                commandBuffer,
+                &trailBinding, 1,
+                nullptr, 0
+            );
 
-        SDL_BindGPUComputePipeline(processPass, processPipeline);
-        SDL_BindGPUComputeStorageTextures(processPass, 0, &texA, 1); // read only input
-        SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
+            SDL_BindGPUComputePipeline(processPass, processPipeline);
+            SDL_BindGPUComputeStorageTextures(processPass, 0, &texA, 1); // read only input
+            SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
 
-        Uint32 groupsX2 = (width + 7) / 8;
-        Uint32 groupsY2 = (height + 7) / 8;
-        SDL_DispatchGPUCompute(processPass, groupsX2, groupsY2, 1);
-        SDL_EndGPUComputePass(processPass);
+            Uint32 groupsX2 = (width + 7) / 8;
+            Uint32 groupsY2 = (height + 7) / 8;
+            SDL_DispatchGPUCompute(processPass, groupsX2, groupsY2, 1);
+            SDL_EndGPUComputePass(processPass);
+
+        }
 
         // ! Blit texB straight to swapchainTexture
         SDL_GPUBlitInfo blitInfo{
@@ -241,6 +246,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     if (event->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
         return SDL_APP_SUCCESS;
+
+    if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_SPACE)
+        isStarted = !isStarted;
 
     return SDL_APP_CONTINUE;
 }
