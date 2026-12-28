@@ -1,22 +1,24 @@
 #include <vector>
+#include <random>
+#include <cmath>
 
 #define SDL_MAIN_USE_CALLBACKS // no while loop, handled by SDL
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL.h>
 
-constexpr unsigned int numAgents{ 10'000 };
+std::mt19937 rng{ std::random_device{}() };
+std::uniform_real_distribution<float> dist01{ 0.0f, 1.0f };
+
+constexpr float PI{ 3.1415926f };
+constexpr unsigned int numAgents{ 100'000 };
 
 struct UniformBuffer {
     float time;
-    float moveSpeed;
     float deltaTime;
-    float evaporateSpeed;
     unsigned int numAgents;
 };
 static Uint64 lastTime{ 0 };
 static UniformBuffer uniforms{
-    .moveSpeed = 100.f,
-    .evaporateSpeed = 1.0f,
     .numAgents = numAgents,
 };
 
@@ -28,12 +30,14 @@ struct Agent {
 
 constexpr int width{ 1280 };
 constexpr int height{ 720 };
+constexpr float agentCircleSize{ 300.f };
 
 SDL_Window* window;
 SDL_GPUDevice* device;
 SDL_GPUComputePipeline* computePipeline;
 SDL_GPUComputePipeline* processPipeline;
-SDL_GPUTexture* computeTexture;
+SDL_GPUTexture* texA;
+SDL_GPUTexture* texB;
 SDL_GPUBuffer* agentBuffer;
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
@@ -42,15 +46,24 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     SDL_ClaimWindowForGPUDevice(device, window); // bind gpu to a window
 
     // ! Agents
+    float centerX = width / 2.0f;
+    float centerY = height / 2.0f;
+
     std::vector<Agent> agents;
+    agents.reserve(numAgents);
+
     for (int i{ 0 }; i < numAgents; ++i) {
-        agents.emplace_back(
-            width / 2.f, // center x
-            height / 2.f, // center y
-            (static_cast<float>(i) / numAgents) * 6.283185f
-        );
+        float spawnAngle = dist01(rng) * 2 * PI;
+        float radius = std::sqrt(dist01(rng)) * agentCircleSize;
+
+        float x = centerX + std::cos(spawnAngle) * radius;
+        float y = centerY + std::sin(spawnAngle) * radius;
+        float dirAngle = spawnAngle + PI;
+
+        agents.emplace_back(x, y, dirAngle);
     }
 
+    // ! Buffers
     // create GPU storage buffer
     Uint32 bufferSize{ numAgents * sizeof(Agent) };
     SDL_GPUBufferCreateInfo bufferInfo{
@@ -85,13 +98,14 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     SDL_GPUTextureCreateInfo texInfo{
         .type = SDL_GPU_TEXTURETYPE_2D,
         .format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM,
-        .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER,
+        .usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_READ | SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER,
         .width = width,
         .height = height,
         .layer_count_or_depth = 1,
         .num_levels = 1
     };
-    computeTexture = SDL_CreateGPUTexture(device, &texInfo);
+    texA = SDL_CreateGPUTexture(device, &texInfo);
+    texB = SDL_CreateGPUTexture(device, &texInfo);
 
     // ! Compute Pipeline
     size_t computeCodeSize;
@@ -107,7 +121,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         .num_readonly_storage_buffers = 0,
         .num_readwrite_storage_textures = 1, // matches outTex
         .num_readwrite_storage_buffers = 1,
-        .num_uniform_buffers = 1,            // matches Uniforms
+        .num_uniform_buffers = 1, // matches Uniforms
         .threadcount_x = 16,
         .threadcount_y = 1,
         .threadcount_z = 1
@@ -120,9 +134,9 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
     .entrypoint = "processTrail", // matches the new kernel name
     .format = SDL_GPU_SHADERFORMAT_MSL,
     .num_samplers = 0,
-    .num_readonly_storage_textures = 0,
+    .num_readonly_storage_textures = 1, // texA
     .num_readonly_storage_buffers = 0,
-    .num_readwrite_storage_textures = 1, // trailMap
+    .num_readwrite_storage_textures = 1, // texB
     .num_readwrite_storage_buffers = 0,  // no agents buffer needed here
     .num_uniform_buffers = 1,
     .threadcount_x = 8,
@@ -147,14 +161,13 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         Uint64 currentTime = SDL_GetTicksNS();
         float deltaTime = (currentTime - lastTime) / 1e9f; // nanoseconds to seconds
         lastTime = currentTime;
-        // clamp deltaTime so agents don't teleport if you drag/resize the window
-        if (deltaTime > 0.05f) deltaTime = 0.05f;
+        if (deltaTime > 0.05f) deltaTime = 0.05f; // no teleporting on resizing window
         uniforms.time = SDL_GetTicksNS() / 1e9f;
         uniforms.deltaTime = deltaTime;
 
         // ! Compute pass
         SDL_GPUStorageTextureReadWriteBinding rwTexBinding{
-            .texture = computeTexture,
+            .texture = texA,
             .mip_level = 0,
             .layer = 0,
             .cycle = false // for trails persisting
@@ -180,7 +193,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
         // ! Evaporate pass
         SDL_GPUStorageTextureReadWriteBinding trailBinding{
-            .texture = computeTexture,
+            .texture = texB,
             .mip_level = 0,
             .layer = 0,
             .cycle = false
@@ -193,6 +206,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         );
 
         SDL_BindGPUComputePipeline(processPass, processPipeline);
+        SDL_BindGPUComputeStorageTextures(processPass, 0, &texA, 1); // read only input
         SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
 
         Uint32 groupsX2 = (width + 7) / 8;
@@ -200,10 +214,10 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         SDL_DispatchGPUCompute(processPass, groupsX2, groupsY2, 1);
         SDL_EndGPUComputePass(processPass);
 
-        // ! Blit computeTexture straight to swapchainTexture
+        // ! Blit texB straight to swapchainTexture
         SDL_GPUBlitInfo blitInfo{
             .source = {
-                .texture = computeTexture,
+                .texture = texB,
                 .w = width,
                 .h = height
             },
@@ -216,6 +230,8 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             .filter = SDL_GPU_FILTER_LINEAR
         };
         SDL_BlitGPUTexture(commandBuffer, &blitInfo);
+
+        std::swap(texA, texB);
     }
 
     SDL_SubmitGPUCommandBuffer(commandBuffer);
@@ -233,7 +249,8 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
     SDL_ReleaseGPUComputePipeline(device, computePipeline);
     SDL_ReleaseGPUComputePipeline(device, processPipeline);
 
-    SDL_ReleaseGPUTexture(device, computeTexture);
+    SDL_ReleaseGPUTexture(device, texA);
+    SDL_ReleaseGPUTexture(device, texB);
     SDL_ReleaseGPUBuffer(device, agentBuffer);
 
     SDL_DestroyGPUDevice(device);
