@@ -3,8 +3,10 @@
 A GPU-accelerated Physarum polycephalum simulation written in C++ using the SDL3 GPU API and Metal compute shaders on macOS.
 
 ## Demo
+[
+<video src="demo/output.mp4" controls autoplay loop muted width="100%"></video>](https://github.com/user-attachments/assets/77473730-2260-4bd1-a21e-ed84a3f38845)
 
-<video src="demo/output.mp4" controls autoplay loop muted width="100%"></video>
+https://github.com/user-attachments/assets/77473730-2260-4bd1-a21e-ed84a3f38845
 
 If your viewer doesn't render the video inline, you can open it at [`demo/output.mp4`](demo/output.mp4).
 
