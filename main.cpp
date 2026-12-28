@@ -10,7 +10,11 @@ std::mt19937 rng{ std::random_device{}() };
 std::uniform_real_distribution<float> dist01{ 0.0f, 1.0f };
 
 constexpr float PI{ 3.1415926f };
-constexpr unsigned int numAgents{ 200'000 };
+constexpr unsigned int numAgents{ 3'000'000 };
+constexpr int computeThreads{ 256 };
+
+static Uint64 frameCount = 0;
+static double totalMs = 0.0;
 
 static bool isStarted{ false };
 
@@ -124,7 +128,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char** argv) {
         .num_readwrite_storage_textures = 1, // matches outTex
         .num_readwrite_storage_buffers = 1,
         .num_uniform_buffers = 1, // matches Uniforms
-        .threadcount_x = 16,
+        .threadcount_x = computeThreads,
         .threadcount_y = 1,
         .threadcount_z = 1
     };
@@ -190,7 +194,7 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             SDL_BindGPUComputePipeline(computePass, computePipeline);
             SDL_PushGPUComputeUniformData(commandBuffer, 0, &uniforms, sizeof(UniformBuffer));
 
-            Uint32 groupsX = (numAgents + 15) / 16;
+            Uint32 groupsX = (numAgents + computeThreads - 1) / computeThreads;
             SDL_DispatchGPUCompute(computePass, groupsX, 1, 1);
             SDL_EndGPUComputePass(computePass);
 
@@ -217,6 +221,15 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
             SDL_DispatchGPUCompute(processPass, groupsX2, groupsY2, 1);
             SDL_EndGPUComputePass(processPass);
 
+            totalMs += deltaTime * 1000.0;
+            frameCount++;
+
+            if (frameCount == 120) {
+                double avgMs = totalMs / 120.0;
+                SDL_Log("Avg frame time: %.3f ms (%.1f FPS)", avgMs, 1000.0 / avgMs);
+                frameCount = 0;
+                totalMs = 0.0;
+            }
         }
 
         // ! Blit texB straight to swapchainTexture
